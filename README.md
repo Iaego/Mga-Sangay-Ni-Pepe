@@ -98,6 +98,7 @@ Each file in `src/database/seeds/` holds one part of the research, and each beco
 | `10_teachers_and_mentors.sql` | Teachers and mentors |
 | `11_influences.sql` | Influences |
 | `12_romantic_partners.sql` | Romantic partners |
+| `13_essays_and_letters.sql` | Essays and letters |
 
 Notes for anyone editing the seeds:
 

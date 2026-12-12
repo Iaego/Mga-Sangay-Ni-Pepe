@@ -28,6 +28,7 @@ const SECTIONS = [
   { key: 'teachers', label: 'Teachers and mentors', file: '10', categories: ['teachers_and_mentors'] },
   { key: 'influences', label: 'Influences', file: '11', categories: ['influences'] },
   { key: 'romance', label: 'Romantic partners', file: '12', categories: ['romance'] },
+  { key: 'essays', label: 'Essays and letters', file: '13', categories: ['essays_and_letters'] },
 ]
 const SECTION_OF_CATEGORY = Object.fromEntries(SECTIONS.flatMap((s) => s.categories.map((c) => [c, s.key])))
 const sectionKeyOf = (category) => SECTION_OF_CATEGORY[category] ?? `other:${category}`

@@ -19,3 +19,4 @@ SOURCE seeds/09_uncles.sql;
 SOURCE seeds/10_teachers_and_mentors.sql;
 SOURCE seeds/11_influences.sql;
 SOURCE seeds/12_romantic_partners.sql;
+SOURCE seeds/13_essays_and_letters.sql;
