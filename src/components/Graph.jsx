@@ -1,0 +1,294 @@
+import { useEffect, useRef } from 'react'
+import { select } from 'd3-selection'
+import { zoom as d3zoom, zoomIdentity, zoomTransform } from 'd3-zoom'
+import { drag as d3drag } from 'd3-drag'
+import { forceSimulation, forceLink, forceManyBody, forceCollide, forceX, forceY } from 'd3-force'
+import 'd3-transition'
+import { HUB, isFiltered, linkShownAt, nodeShownAt, shapePath, typeOf } from '../lib/graph.js'
+
+const PANEL_WIDTH = 410
+const MOBILE = 760
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+const rectOf = (selector) => document.querySelector(selector)?.getBoundingClientRect()
+
+/*
+ * The force-directed graph. D3 owns everything inside the SVG (positions,
+ * zoom, drag, hover); React passes in what to show and hears about selections.
+ */
+export default function Graph({ graph, year, hiddenTypes, hiddenSections, selectedSlug, preview, onSelect }) {
+  const svgRef = useRef(null)
+  const worldRef = useRef(null)
+  const api = useRef(null)
+  const view = useRef({ year, hiddenTypes, hiddenSections, selected: null, hovered: null, preview: null })
+  const onSelectRef = useRef(onSelect)
+
+  useEffect(() => {
+    onSelectRef.current = onSelect
+  })
+
+  // Build the simulation and the SVG once per data set.
+  useEffect(() => {
+    // d3-force writes positions onto nodes and swaps link ends for node objects,
+    // so the simulation works on its own copies and the shared data stays as rows.
+    const nodes = graph.nodes.map((n) => ({ ...n }))
+    const links = graph.links.map((l) => ({ ...l }))
+    const bySlug = Object.fromEntries(nodes.map((n) => [n.slug, n]))
+    const svg = select(svgRef.current)
+    const world = select(worldRef.current)
+    world.selectAll('*').remove()
+
+    const zoom = d3zoom()
+      .scaleExtent([0.35, 3])
+      .on('zoom', (e) => {
+        world.attr('transform', e.transform)
+        world.classed('far', e.transform.k < 1.15)
+      })
+    svg.call(zoom).on('dblclick.zoom', null)
+
+    const linkSel = world.append('g').selectAll('line').data(links).join('line').attr('class', 'link')
+    const labelSel = world
+      .append('g')
+      .selectAll('text')
+      .data(links)
+      .join('text')
+      .attr('class', 'edge-label')
+      .attr('text-anchor', 'middle')
+      .text((d) => d.label)
+    const nodeSel = world
+      .append('g')
+      .selectAll('g')
+      .data(nodes)
+      .join('g')
+      .attr('class', (d) => 'node' + (d.slug === HUB ? ' hub' : '') + (d.deg < 3 ? ' minor' : ''))
+      .attr('tabindex', 0)
+      .attr('role', 'button')
+      .attr('aria-label', (d) => `${d.name}, ${typeOf(d.type).single.toLowerCase()}, ${d.deg} connections`)
+    nodeSel.append('path').attr('class', 'shape').attr('d', (d) => shapePath(d.type, d.r))
+    nodeSel
+      .append('text')
+      .attr('dy', (d) => d.r + (d.type === 'event' ? 20 : 16))
+      .text((d) => d.name)
+
+    const hub = bySlug[HUB]
+    if (hub) {
+      hub.fx = 0
+      hub.fy = 0
+    }
+    const sim = forceSimulation(nodes)
+      .force(
+        'link',
+        forceLink(links)
+          .id((d) => d.slug)
+          .distance((l) => (l.source.slug === HUB || l.target.slug === HUB ? 240 : 130))
+          .strength(0.3),
+      )
+      .force('charge', forceManyBody().strength((d) => (d.slug === HUB ? -1800 : -520)))
+      .force('collide', forceCollide((d) => d.r + 30))
+      .force('x', forceX(0).strength(0.015))
+      .force('y', forceY(0).strength(0.11))
+      .stop()
+    for (let i = 0; i < 320; i++) sim.tick() // settle before first paint: no jiggle on load
+
+    const draw = () => {
+      linkSel
+        .attr('x1', (d) => d.source.x)
+        .attr('y1', (d) => d.source.y)
+        .attr('x2', (d) => d.target.x)
+        .attr('y2', (d) => d.target.y)
+      labelSel.attr('x', (d) => (d.source.x + d.target.x) / 2).attr('y', (d) => (d.source.y + d.target.y) / 2 - 4)
+      nodeSel.attr('transform', (d) => `translate(${d.x},${d.y})`)
+    }
+    sim.on('tick', draw)
+    draw()
+
+    nodeSel.call(
+      d3drag()
+        .on('start', (e, d) => {
+          if (!e.active) sim.alphaTarget(0.2).restart()
+          d.fx = d.x
+          d.fy = d.y
+        })
+        .on('drag', (e, d) => {
+          d.fx = e.x
+          d.fy = e.y
+        })
+        .on('end', (e, d) => {
+          if (!e.active) sim.alphaTarget(0)
+          if (d.slug !== HUB) {
+            d.fx = null
+            d.fy = null
+          }
+        }),
+    )
+
+    // ---- what is visible / highlighted
+    const v = view.current
+    const filtered = (n) => isFiltered(n, v.hiddenTypes, v.hiddenSections)
+    const hiddenEnd = (l) => filtered(l.source) || filtered(l.target)
+    const visibleLink = (l) => linkShownAt(l, v.year) && !hiddenEnd(l)
+    const visibleNode = (n) => nodeShownAt(n, v.year) && !filtered(n)
+    const neighbours = (n) => {
+      const set = new Set([n.slug])
+      for (const l of links) {
+        if (visibleLink(l) && (l.source === n || l.target === n)) {
+          set.add(l.source.slug)
+          set.add(l.target.slug)
+        }
+      }
+      return set
+    }
+    const render = () => {
+      const focus = v.hovered || v.selected
+      const near = focus ? neighbours(focus) : null
+      // While the search list is open (and nothing is hovered or selected), its
+      // matches stand out and everything else steps back.
+      const found = !focus && v.preview ? v.preview.slugs : null
+      const touches = (l) => focus && (l.source === focus || l.target === focus)
+      nodeSel
+        .classed('hidden-type', filtered)
+        .classed('gone', (d) => !visibleNode(d))
+        .classed('dim', (d) => (near && !near.has(d.slug)) || (found && !found.has(d.slug)))
+        .classed('lit', (d) => (near && near.has(d.slug) && d !== focus) || (found && found.has(d.slug)))
+        .classed('selected', (d) => d === v.selected)
+        .classed('previewed', (d) => !!found && d.slug === v.preview.active)
+      linkSel
+        .classed('hidden-type', hiddenEnd)
+        .classed('gone', (l) => !visibleLink(l))
+        .classed('lit', (l) => visibleLink(l) && touches(l))
+        .classed('dim', (l) => (focus && !touches(l)) || !!found)
+      labelSel
+        .classed('hidden-type', hiddenEnd)
+        .classed('lit', (l) => visibleLink(l) && touches(l) && focus.slug !== HUB)
+    }
+
+    // ---- camera
+    // Frame the whole graph in the space between the masthead and the controls.
+    const fit = (animate = false) => {
+      const w = innerWidth
+      const h = innerHeight
+      let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
+      for (const n of nodes) {
+        x0 = Math.min(x0, n.x)
+        x1 = Math.max(x1, n.x)
+        y0 = Math.min(y0, n.y)
+        y1 = Math.max(y1, n.y)
+      }
+      const top = (rectOf('.masthead')?.bottom ?? 0) + 24
+      const bottom = h - (rectOf(w > MOBILE ? '.timeline' : '.search')?.top ?? h) + 24
+      const wide = w > MOBILE ? w - 120 : (w - 40) * 1.7 // on phones the sides may overflow; pan to see them
+      const k = Math.min(wide / (x1 - x0 + 160), (h - top - bottom) / (y1 - y0 + 60), 1.1)
+      const t = zoomIdentity
+        .translate(w / 2 - ((x0 + x1) / 2) * k, top + (h - top - bottom) / 2 - ((y0 + y1) / 2) * k)
+        .scale(k)
+      ;(animate && !reduceMotion() ? svg.transition().duration(600) : svg).call(zoom.transform, t)
+    }
+    // Bring a node to the middle of the space left beside (or above) the reading panel.
+    const panTo = (n) => {
+      if (!n) return
+      const desktop = innerWidth > MOBILE
+      const head = rectOf('.masthead')?.bottom ?? 0
+      const cx = (innerWidth - (desktop ? PANEL_WIDTH : 0)) / 2
+      const cy = desktop ? (head + innerHeight - 100) / 2 : head + (innerHeight * 0.38 - head) / 2
+      const k = Math.max(zoomTransform(svg.node()).k, 0.9)
+      svg
+        .transition()
+        .duration(reduceMotion() ? 0 : 600)
+        .call(zoom.transform, zoomIdentity.translate(cx - n.x * k, cy - n.y * k).scale(k))
+    }
+
+    // ---- input
+    nodeSel
+      .on('mouseenter', (e, d) => {
+        v.hovered = d
+        render()
+      })
+      .on('mouseleave', () => {
+        v.hovered = null
+        render()
+      })
+      .on('click', (e, d) => {
+        e.stopPropagation()
+        onSelectRef.current(d.slug)
+      })
+      .on('keydown', (e, d) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelectRef.current(d.slug)
+        }
+      })
+    svg.on('click', () => {
+      if (v.selected) onSelectRef.current(null)
+    })
+
+    const onResize = () => {
+      if (!v.selected) fit()
+    }
+    addEventListener('resize', onResize)
+    document.fonts?.ready.then(onResize) // the masthead's height changes once its fonts load
+
+    api.current = { render, fit, panTo, bySlug }
+    render()
+    fit()
+
+    return () => {
+      sim.stop()
+      svg.on('.zoom', null).on('click', null)
+      svg.interrupt()
+      removeEventListener('resize', onResize)
+      world.selectAll('*').remove()
+      api.current = null
+    }
+  }, [graph])
+
+  // Year slider, type and section filters
+  useEffect(() => {
+    view.current.year = year
+    view.current.hiddenTypes = hiddenTypes
+    view.current.hiddenSections = hiddenSections
+    api.current?.render()
+  }, [year, hiddenTypes, hiddenSections])
+
+  // Search preview
+  useEffect(() => {
+    view.current.preview = preview
+    api.current?.render()
+  }, [preview])
+
+  // Selection: centre on the new node; when cleared, reframe the whole graph
+  // once the full masthead has come back.
+  const hadSelection = useRef(false)
+  useEffect(() => {
+    const n = (selectedSlug && api.current?.bySlug[selectedSlug]) || null
+    view.current.selected = n
+    view.current.hovered = null
+    api.current?.render()
+    if (n) {
+      hadSelection.current = true
+      api.current?.panTo(n)
+      return
+    }
+    if (hadSelection.current) {
+      hadSelection.current = false
+      const t = setTimeout(() => api.current?.fit(true), 360)
+      return () => clearTimeout(t)
+    }
+  }, [selectedSlug, graph])
+
+  return (
+    <svg
+      id="graph"
+      ref={svgRef}
+      role="img"
+      aria-label="Network of people, works, organizations and events connected to José Rizal"
+    >
+      <defs>
+        <filter id="paper" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" stitchTiles="stitch" />
+          <feColorMatrix values="0 0 0 0 0.45  0 0 0 0 0.32  0 0 0 0 0.18  0 0 0 .9 0" />
+        </filter>
+      </defs>
+      <rect className="grain" width="100%" height="100%" filter="url(#paper)" opacity=".16" />
+      <g className="world" ref={worldRef} />
+    </svg>
+  )
+}
