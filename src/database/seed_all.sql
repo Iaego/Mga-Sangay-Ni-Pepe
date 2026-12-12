@@ -14,3 +14,8 @@ SOURCE seeds/04_freemasonry.sql;
 SOURCE seeds/05_revolution_and_laliga.sql;
 SOURCE seeds/06_retraction_controversy.sql;
 SOURCE seeds/07_trial_and_execution.sql;
+SOURCE seeds/08_family.sql;
+SOURCE seeds/09_uncles.sql;
+SOURCE seeds/10_teachers_and_mentors.sql;
+SOURCE seeds/11_influences.sql;
+SOURCE seeds/12_romantic_partners.sql;
