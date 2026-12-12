@@ -8,6 +8,7 @@
     "dev:host": "concurrently -k -n api,web -c yellow,cyan \"npm:dev:api\" \"npm:dev:web -- --host\"",
     "dev:web": "vite",
     "dev:api": "node --env-file-if-exists=.env --watch server/index.js",
+    "export": "node --env-file-if-exists=.env server/export.js",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"

@@ -1,20 +1,10 @@
 // API server: reads the MySQL database and serves it to the React app.
 // Connection settings come from .env (copy .env.example to start).
-import mysql from 'mysql2/promise'
 import { createApp } from './app.js'
+import { createPool, DB_HOST, DB_NAME } from './db.js'
 
-const env = process.env
-const port = Number(env.API_PORT ?? 3001)
-
-const db = mysql.createPool({
-  host: env.DB_HOST ?? 'localhost',
-  port: Number(env.DB_PORT ?? 3306),
-  user: env.DB_USER ?? 'root',
-  password: env.DB_PASSWORD ?? '',
-  database: env.DB_NAME ?? 'mga_sangay_ni_pepe',
-  charset: 'utf8mb4',
-  connectionLimit: 5,
-})
+const port = Number(process.env.API_PORT ?? 3001)
+const db = createPool()
 
 // Express 5 passes a startup error (such as the port being taken) to this callback.
 createApp(db).listen(port, (err) => {
@@ -26,5 +16,5 @@ createApp(db).listen(port, (err) => {
     )
     process.exit(1)
   }
-  console.log(`[api] listening on http://localhost:${port}, reading ${env.DB_NAME ?? 'mga_sangay_ni_pepe'} on ${env.DB_HOST ?? 'localhost'}`)
+  console.log(`[api] listening on http://localhost:${port}, reading ${DB_NAME} on ${DB_HOST}`)
 })

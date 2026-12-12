@@ -51,7 +51,7 @@ export async function readGraph(db) {
 }
 
 // Database failures we can explain in a sentence: what went wrong and what to do.
-const KNOWN = {
+export const KNOWN = {
   ECONNREFUSED: 'Cannot reach MySQL. Start it (XAMPP: manager-osx, Manage Servers, MySQL Database, Start) and check DB_HOST and DB_PORT in .env.',
   ER_ACCESS_DENIED_ERROR: 'MySQL refused the login. Check DB_USER and DB_PASSWORD in .env.',
   ER_BAD_DB_ERROR: 'The database does not exist yet. Load it from src/database with seed_all.sql.',
