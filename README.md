@@ -21,7 +21,9 @@ React + D3 page  ──/api/graph──▶  Express API  ──▶  MySQL / Mari
    (Vite, port 5173)                (port 3001)        mga_sangay_ni_pepe
 ```
 
-The research lives in a MySQL database. A small Express server reads it and sends the whole graph to the page, and Vite forwards the page's `/api` requests to that server while you develop.
+The research lives in a MySQL database. While you develop, a small Express server reads it and sends the whole graph to the page, and Vite forwards the page's `/api` requests to that server.
+
+The hosted site needs neither. `npm run export` saves the database as `public/graph.json`, and the built site reads that file instead, so it can be served as plain files from any free host (see [Hosting](#hosting)).
 
 ## Running it
 
@@ -68,6 +70,7 @@ To open the site from a phone or another computer on the same Wi-Fi, use `npm ru
 | `npm run dev:host` | The same, reachable from other devices on your network |
 | `npm run dev:api` | Only the API |
 | `npm run dev:web` | Only the site |
+| `npm run export` | Saves the database as `public/graph.json`, the data the hosted site reads |
 | `npm run build` | Builds the site into `dist/` |
 | `npm run lint` | Checks the code with ESLint |
 
@@ -109,11 +112,42 @@ Notes for anyone editing the seeds:
 2. Add a `SOURCE seeds/<file>.sql;` line to the end of `seed_all.sql`, and rerun it.
 3. Add the category to the `SECTIONS` list at the top of `src/lib/graph.js` to give it a proper name in the filter. Without this it still appears, named after the category.
 
+## Hosting
+
+The built site is plain files with no server or database, so any free static host works.
+
+1. **Update the data.** After changing the seeds, reload the database (`seed_all.sql`) and run:
+
+   ```bash
+   npm run export
+   ```
+
+   This rewrites `public/graph.json`. Commit it: the hosted site shows whatever is in this file, not your database.
+
+2. **Build it:**
+
+   ```bash
+   npm run build
+   ```
+
+   Everything to upload is now in `dist/`. Run `npm run preview` to check the build on your machine first.
+
+3. **Put it online.** Pick one:
+
+   - **Netlify or Cloudflare Pages** (recommended). Connect the GitHub repository, set the build command to `npm run build` and the output folder to `dist`. Every push then updates the site. Or, on Netlify, drag the `dist` folder onto its Deploys page.
+   - **GitHub Pages.** Publish the contents of `dist/`, for example with a GitHub Actions workflow for static Vite sites.
+   - **InfinityFree.** Upload the contents of `dist/` (not the folder itself) into `htdocs` with the file manager or FTP.
+
+The site uses relative paths, so it also works from a subfolder, such as a GitHub Pages project address.
+
+`npm run dev` still reads MySQL live through the API, so you can check changes before exporting.
+
 ## Project layout
 
 ```
 mockup/               the original design mock-up (standalone HTML)
-server/               Express API that reads the database
+server/               Express API that reads the database, and export.js for graph.json
+public/graph.json     the database snapshot the hosted site reads
 src/
   App.jsx             loads the graph and holds the filters, timeline and panel state
   components/         the map (Graph), masthead, search, filters, timeline, reading panel, guide
