@@ -52,9 +52,8 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
         if (Math.abs(s - scale) > 0.01) {
           scale = s
           world.style('--ls', s)
-          nameSel.attr('dy', labelDy)
-        }
-        placeLabelsSoon()
+          placeLabels() // the names changed size: re-place them before this frame paints
+        } else placeLabelsSoon()
       })
     svg.call(zoom).on('dblclick.zoom', null)
 
@@ -77,11 +76,7 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
       .attr('role', 'button')
       .attr('aria-label', (d) => `${d.name}, ${typeOf(d.type).single.toLowerCase()}, ${d.deg} connections`)
     nodeSel.append('path').attr('class', 'shape').attr('d', (d) => shapePath(d.type, d.r))
-    const labelDy = (d) => d.r + (d.type === 'event' ? 8 : 4) + 12 * scale
-    const nameSel = nodeSel
-      .append('text')
-      .attr('dy', labelDy)
-      .text((d) => d.name)
+    const nameSel = nodeSel.append('text').text((d) => d.name)
     // Width of each name per pixel of type, so boxes can be worked out at any size.
     const measure = () =>
       nameSel.each(function (d) {
@@ -90,8 +85,42 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
       })
     measure()
 
-    // Show names most-important first and skip any that would overlap one
-    // already shown; zooming in makes room, so more names appear. The hovered
+    // Where a name may sit, in order of preference: below its figure, above,
+    // to the right, to the left, then on the four diagonals. Each gives the text's anchor, its offset from
+    // the figure's centre (baseline), and its box relative to that centre.
+    const SPOTS = [
+      (d, w, size, gap) => {
+        const y = d.r + gap + (d.type === 'event' ? 4 : 0) + size * 0.8
+        return ['middle', 0, y, -w / 2, y - size * 0.8, w / 2, y + size * 0.25]
+      },
+      (d, w, size, gap) => {
+        const y = -d.r - gap - size * 0.25 - (d.type === 'event' ? 4 : 0)
+        return ['middle', 0, y, -w / 2, y - size * 0.8, w / 2, y + size * 0.25]
+      },
+      (d, w, size, gap) => {
+        const x = d.r + gap
+        return ['start', x, size * 0.3, x, -size * 0.5, x + w, size * 0.55]
+      },
+      (d, w, size, gap) => {
+        const x = -d.r - gap
+        return ['end', x, size * 0.3, x - w, -size * 0.5, x, size * 0.55]
+      },
+      ...[
+        [1, 1],
+        [-1, 1],
+        [1, -1],
+        [-1, -1],
+      ].map(([sx, sy]) => (d, w, size, gap) => {
+        const x = sx * (d.r * 0.7 + gap)
+        const y = sy > 0 ? d.r * 0.7 + gap + size * 0.8 : -d.r * 0.7 - gap - size * 0.25
+        const left = sx > 0 ? x : x - w
+        return [sx > 0 ? 'start' : 'end', x, y, left, y - size * 0.8, left + w, y + size * 0.25]
+      }),
+    ]
+
+    // Show names most-important first, each in the first spot that overlaps no
+    // name already shown and no other figure; a name with no free spot waits
+    // until you zoom in and make room. The hovered
     // or selected figure, Rizal, and (when there are few) the figures linked to
     // the one in focus always keep their names. Dimmed figures show none.
     const labelRank = (d) =>
@@ -104,20 +133,43 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
         .filter((d) => !d.gone && !d.dim)
         .sort((a, b) => labelRank(a) - labelRank(b) || b.deg - a.deg)
       const keep = order.filter((d) => d.lit).length <= FEW ? 3 : 2
+      // Figures are obstacles too, so a name never sits on another figure.
+      const dots = order.map((d) => [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r, d])
       const placed = []
-      const shown = new Set()
+      const overlaps = (box, d) =>
+        placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]) ||
+        dots.some((b) => b[4] !== d && box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
+      const spotOf = new Map()
       for (const d of order) {
         const size = fontOf(d) * scale
-        const half = ((d.em ?? 0.5 * d.name.length) * size) / 2 + pad
-        const base = d.y + labelDy(d)
-        const box = [d.x - half, base - size * 0.8 - pad, d.x + half, base + size * 0.25 + pad]
-        const clash = placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
-        if (!clash || labelRank(d) <= keep) {
-          placed.push(box)
-          shown.add(d)
+        const w = (d.em ?? 0.5 * d.name.length) * size
+        const gap = 4 * scale
+        let chosen = null
+        let first = null
+        for (const spot of SPOTS) {
+          const [anchor, dx, dy, bx0, by0, bx1, by1] = spot(d, w, size, gap)
+          const box = [d.x + bx0 - pad, d.y + by0 - pad, d.x + bx1 + pad, d.y + by1 + pad]
+          first ??= [anchor, dx, dy, box]
+          if (!overlaps(box, d)) {
+            chosen = [anchor, dx, dy, box]
+            break
+          }
+        }
+        if (!chosen && labelRank(d) <= keep) chosen = first // must show: take the usual spot
+        if (chosen) {
+          placed.push(chosen[3])
+          spotOf.set(d, chosen)
         }
       }
-      nodeSel.classed('unlabeled', (d) => !shown.has(d))
+      nodeSel.classed('unlabeled', (d) => !spotOf.has(d))
+      nameSel.each(function (d) {
+        const spot = spotOf.get(d) ?? d.spot // a hidden name keeps its last spot while it fades
+        if (!spot) return
+        d.spot = spot
+        this.style.textAnchor = spot[0]
+        this.setAttribute('dx', spot[1])
+        this.setAttribute('dy', spot[2])
+      })
     }
     let labelFrame = 0
     const placeLabelsSoon = () => {
@@ -228,12 +280,14 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
     }
 
     // ---- camera
-    // Frame the whole graph in the space between the masthead and the controls.
+    // Frame the figures on show (for the chosen year and filters) in the space
+    // between the masthead and the controls.
     const fit = (animate = false) => {
       const w = innerWidth
       const h = innerHeight
       let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
       for (const n of nodes) {
+        if (!visibleNode(n)) continue
         x0 = Math.min(x0, n.x)
         x1 = Math.max(x1, n.x)
         y0 = Math.min(y0, n.y)
@@ -318,6 +372,8 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
     view.current.hiddenTypes = hiddenTypes
     view.current.hiddenSections = hiddenSections
     api.current?.render()
+    // Reframe around what is now on show, unless someone is reading a figure.
+    if (!view.current.selected) api.current?.fit(true)
   }, [year, hiddenTypes, hiddenSections])
 
   // Search preview
