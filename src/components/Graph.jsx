@@ -11,6 +11,12 @@ const MOBILE = 760
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const rectOf = (selector) => document.querySelector(selector)?.getBoundingClientRect()
 
+// Names never print smaller than this on screen: zooming out makes them
+// bigger on the map instead, and the ones that would then collide give way.
+const LABEL_MIN_PX = 12
+const SMALLEST_FONT = 13 // .node.minor text in index.css
+const fontOf = (d) => (d.slug === HUB ? 24 : d.deg < 3 ? 13 : 14) // as in index.css
+
 /*
  * The force-directed graph. D3 owns everything inside the SVG (positions,
  * zoom, drag, hover); React passes in what to show and hears about selections.
@@ -37,11 +43,18 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
     const world = select(worldRef.current)
     world.selectAll('*').remove()
 
+    let scale = 1 // how much the type is enlarged to stay readable (the --ls CSS variable)
     const zoom = d3zoom()
       .scaleExtent([0.35, 3])
       .on('zoom', (e) => {
         world.attr('transform', e.transform)
-        world.classed('far', e.transform.k < 1.15)
+        const s = Math.max(1, LABEL_MIN_PX / (SMALLEST_FONT * e.transform.k))
+        if (Math.abs(s - scale) > 0.01) {
+          scale = s
+          world.style('--ls', s)
+          nameSel.attr('dy', labelDy)
+        }
+        placeLabelsSoon()
       })
     svg.call(zoom).on('dblclick.zoom', null)
 
@@ -64,10 +77,56 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
       .attr('role', 'button')
       .attr('aria-label', (d) => `${d.name}, ${typeOf(d.type).single.toLowerCase()}, ${d.deg} connections`)
     nodeSel.append('path').attr('class', 'shape').attr('d', (d) => shapePath(d.type, d.r))
-    nodeSel
+    const labelDy = (d) => d.r + (d.type === 'event' ? 8 : 4) + 12 * scale
+    const nameSel = nodeSel
       .append('text')
-      .attr('dy', (d) => d.r + (d.type === 'event' ? 20 : 16))
+      .attr('dy', labelDy)
       .text((d) => d.name)
+    // Width of each name per pixel of type, so boxes can be worked out at any size.
+    const measure = () =>
+      nameSel.each(function (d) {
+        const w = this.getComputedTextLength()
+        if (w) d.em = w / fontOf(d)
+      })
+    measure()
+
+    // Show names most-important first and skip any that would overlap one
+    // already shown; zooming in makes room, so more names appear. The hovered
+    // or selected figure, Rizal, and (when there are few) the figures linked to
+    // the one in focus always keep their names. Dimmed figures show none.
+    const labelRank = (d) =>
+      d === v.selected ? 0 : d === v.hovered ? 1 : d.slug === HUB ? 2 : d.lit ? 3 : 5
+    const FEW = 20
+    const placeLabels = () => {
+      const k = zoomTransform(svg.node()).k
+      const pad = 3 / k
+      const order = nodes
+        .filter((d) => !d.gone && !d.dim)
+        .sort((a, b) => labelRank(a) - labelRank(b) || b.deg - a.deg)
+      const keep = order.filter((d) => d.lit).length <= FEW ? 3 : 2
+      const placed = []
+      const shown = new Set()
+      for (const d of order) {
+        const size = fontOf(d) * scale
+        const half = ((d.em ?? 0.5 * d.name.length) * size) / 2 + pad
+        const base = d.y + labelDy(d)
+        const box = [d.x - half, base - size * 0.8 - pad, d.x + half, base + size * 0.25 + pad]
+        const clash = placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
+        if (!clash || labelRank(d) <= keep) {
+          placed.push(box)
+          shown.add(d)
+        }
+      }
+      nodeSel.classed('unlabeled', (d) => !shown.has(d))
+    }
+    let labelFrame = 0
+    const placeLabelsSoon = () => {
+      if (!labelFrame)
+        labelFrame = requestAnimationFrame(() => {
+          labelFrame = 0
+          placeLabels()
+        })
+    }
 
     const hub = bySlug[HUB]
     if (hub) {
@@ -97,6 +156,7 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
         .attr('y2', (d) => d.target.y)
       labelSel.attr('x', (d) => (d.source.x + d.target.x) / 2).attr('y', (d) => (d.source.y + d.target.y) / 2 - 4)
       nodeSel.attr('transform', (d) => `translate(${d.x},${d.y})`)
+      placeLabelsSoon()
     }
     sim.on('tick', draw)
     draw()
@@ -151,6 +211,12 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
         .classed('lit', (d) => (near && near.has(d.slug) && d !== focus) || (found && found.has(d.slug)))
         .classed('selected', (d) => d === v.selected)
         .classed('previewed', (d) => !!found && d.slug === v.preview.active)
+      for (const d of nodes) {
+        d.gone = !visibleNode(d)
+        d.lit = (near && near.has(d.slug)) || (found && found.has(d.slug))
+        d.dim = !d.lit && !!(near || found)
+      }
+      placeLabels()
       linkSel
         .classed('hidden-type', hiddenEnd)
         .classed('gone', (l) => !visibleLink(l))
@@ -223,15 +289,21 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
     const onResize = () => {
       if (!v.selected) fit()
     }
+    const onFonts = () => {
+      measure() // names are wider or narrower once the real typeface is in
+      placeLabels()
+      onResize() // and the masthead's height changes
+    }
     addEventListener('resize', onResize)
-    document.fonts?.ready.then(onResize) // the masthead's height changes once its fonts load
+    document.fonts?.ready.then(onFonts)
 
     api.current = { render, fit, panTo, bySlug }
+    fit() // frame first, so names are placed for the zoom the map opens at
     render()
-    fit()
 
     return () => {
       sim.stop()
+      cancelAnimationFrame(labelFrame)
       svg.on('.zoom', null).on('click', null)
       svg.interrupt()
       removeEventListener('resize', onResize)

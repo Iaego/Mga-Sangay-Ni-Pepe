@@ -45,7 +45,7 @@ button, input { font: inherit; color: inherit; }
 .link.dim { stroke-opacity: .07; }
 .link.gone { stroke-opacity: 0; }
 
-.edge-label { font-size: 12px; font-style: italic; fill: var(--faded); opacity: 0; pointer-events: none; transition: opacity .2s; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; }
+.edge-label { font-size: calc(12px * var(--ls, 1)); font-style: italic; fill: var(--faded); opacity: 0; pointer-events: none; transition: opacity .2s; paint-order: stroke; stroke: var(--paper); stroke-width: calc(5px * var(--ls, 1)); }
 .edge-label.lit { opacity: 1; }
 
 .node { cursor: pointer; transition: opacity .25s; outline: none; }
@@ -56,10 +56,11 @@ button, input { font: inherit; color: inherit; }
 .node.selected .shape { stroke: var(--rubric); stroke-width: 2.6; }
 .node.hub.selected .shape { fill: var(--rubric); }
 .node:focus-visible .shape { stroke: var(--rubric); stroke-width: 3; }
-.node text { fill: var(--ink); font-size: 14px; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; }
-.node.hub text { font-family: var(--fat); font-size: 24px; letter-spacing: .02em; }
-.node.minor text { fill: var(--faded); font-size: 13px; font-style: italic; transition: opacity .2s; }
-.world.far .node.minor:not(.lit):not(:hover):not(.selected) text { opacity: 0; }
+.node text { fill: var(--ink); font-size: calc(14px * var(--ls, 1)); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: calc(5px * var(--ls, 1)); stroke-linejoin: round; transition: opacity .2s; }
+.node.hub text { font-family: var(--fat); font-size: calc(24px * var(--ls, 1)); letter-spacing: .02em; }
+.node.minor text { fill: var(--faded); font-size: calc(13px * var(--ls, 1)); font-style: italic; }
+/* names that would overlap a more important one wait until you zoom in */
+.node.unlabeled text { opacity: 0; }
 .node.dim { opacity: .2; }
 .node.gone { opacity: 0; pointer-events: none; }
 .node.hidden-type, .link.hidden-type, .edge-label.hidden-type { display: none; }
