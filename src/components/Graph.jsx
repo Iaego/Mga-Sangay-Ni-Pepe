@@ -15,6 +15,7 @@ const rectOf = (selector) => document.querySelector(selector)?.getBoundingClient
 // bigger on the map instead, and the ones that would then collide give way.
 const LABEL_MIN_PX = 12
 const SMALLEST_FONT = 13 // .node.minor text in index.css
+const ZOOM_STEPS = 24 // per factor of e (2.718×) of zoom
 const fontOf = (d) => (d.slug === HUB ? 24 : d.deg < 3 ? 13 : 14) // as in index.css
 
 /*
@@ -43,17 +44,25 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
     const world = select(worldRef.current)
     world.selectAll('*').remove()
 
+    // Names are sized and placed for the zoom rounded to a step of about 4%:
+    // panning leaves them alone, and a pinch re-does them only at each step.
     let scale = 1 // how much the type is enlarged to stay readable (the --ls CSS variable)
+    let labelK = 1 // the zoom the names were last placed for
+    let zoomStep = null
     const zoom = d3zoom()
       .scaleExtent([0.35, 3])
       .on('zoom', (e) => {
         world.attr('transform', e.transform)
-        const s = Math.max(1, LABEL_MIN_PX / (SMALLEST_FONT * e.transform.k))
-        if (Math.abs(s - scale) > 0.01) {
+        const step = Math.round(Math.log(e.transform.k) * ZOOM_STEPS)
+        if (step === zoomStep) return
+        zoomStep = step
+        labelK = Math.exp(step / ZOOM_STEPS)
+        const s = Math.max(1, LABEL_MIN_PX / (SMALLEST_FONT * labelK))
+        if (s !== scale) {
           scale = s
           world.style('--ls', s)
-          placeLabels() // the names changed size: re-place them before this frame paints
-        } else placeLabelsSoon()
+        }
+        placeLabels() // before this frame paints, so names never show at the wrong size
       })
     svg.call(zoom).on('dblclick.zoom', null)
 
@@ -127,48 +136,83 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
       d === v.selected ? 0 : d === v.hovered ? 1 : d.slug === HUB ? 2 : d.lit ? 3 : 5
     const FEW = 20
     const placeLabels = () => {
-      const k = zoomTransform(svg.node()).k
-      const pad = 3 / k
+      const pad = 3 / labelK
       const order = nodes
         .filter((d) => !d.gone && !d.dim)
         .sort((a, b) => labelRank(a) - labelRank(b) || b.deg - a.deg)
       const keep = order.filter((d) => d.lit).length <= FEW ? 3 : 2
+      // Boxes already taken, filed in a grid of cells about 80px across on
+      // screen, so each check looks only at its neighbours.
+      const cell = 80 / labelK
+      const grid = new Map()
+      const eachCell = (b, fn) => {
+        for (let cx = Math.floor(b[0] / cell); cx <= Math.floor(b[2] / cell); cx++)
+          for (let cy = Math.floor(b[1] / cell); cy <= Math.floor(b[3] / cell); cy++) fn(cx + ',' + cy)
+      }
+      const take = (b) =>
+        eachCell(b, (key) => {
+          const list = grid.get(key)
+          if (list) list.push(b)
+          else grid.set(key, [b])
+        })
+      // How many taken boxes this one overlaps (a box spanning two cells may count twice).
+      const overlaps = (box, d) => {
+        let hits = 0
+        eachCell(box, (key) => {
+          for (const b of grid.get(key) ?? [])
+            if (b[4] !== d && box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]) hits++
+        })
+        return hits
+      }
       // Figures are obstacles too, so a name never sits on another figure.
-      const dots = order.map((d) => [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r, d])
-      const placed = []
-      const overlaps = (box, d) =>
-        placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]) ||
-        dots.some((b) => b[4] !== d && box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
+      for (const d of order) take([d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r, d])
       const spotOf = new Map()
       for (const d of order) {
         const size = fontOf(d) * scale
         const w = (d.em ?? 0.5 * d.name.length) * size
         const gap = 4 * scale
         let chosen = null
-        let first = null
+        let least = null // for a name that must show: the spot that overlaps least
+        let leastHits = Infinity
         for (const spot of SPOTS) {
           const [anchor, dx, dy, bx0, by0, bx1, by1] = spot(d, w, size, gap)
           const box = [d.x + bx0 - pad, d.y + by0 - pad, d.x + bx1 + pad, d.y + by1 + pad]
-          first ??= [anchor, dx, dy, box]
-          if (!overlaps(box, d)) {
+          const hits = overlaps(box, d)
+          if (!hits) {
             chosen = [anchor, dx, dy, box]
             break
           }
+          if (hits < leastHits) {
+            leastHits = hits
+            least = [anchor, dx, dy, box]
+          }
         }
-        if (!chosen && labelRank(d) <= keep) chosen = first // must show: take the usual spot
+        if (!chosen && labelRank(d) <= keep) chosen = least
         if (chosen) {
-          placed.push(chosen[3])
+          take(chosen[3])
           spotOf.set(d, chosen)
         }
       }
-      nodeSel.classed('unlabeled', (d) => !spotOf.has(d))
+      // Touch the page only where something changed.
+      nodeSel.each(function (d) {
+        const unlabeled = !spotOf.has(d)
+        if (d.unlabeled !== unlabeled) {
+          d.unlabeled = unlabeled
+          this.classList.toggle('unlabeled', unlabeled)
+        }
+      })
       nameSel.each(function (d) {
-        const spot = spotOf.get(d) ?? d.spot // a hidden name keeps its last spot while it fades
+        const spot = spotOf.get(d)
         if (!spot) return
+        const old = d.spot
         d.spot = spot
-        this.style.textAnchor = spot[0]
-        this.setAttribute('dx', spot[1])
-        this.setAttribute('dy', spot[2])
+        if (old && old[0] === spot[0] && old[1] === spot[1] && old[2] === spot[2] && old[4] === scale) return
+        spot[4] = scale
+        if (!old || old[0] !== spot[0]) this.style.textAnchor = spot[0]
+        // The text is enlarged by a CSS scale() about the figure's centre, so
+        // its offset is given before scaling.
+        this.setAttribute('dx', spot[1] / scale)
+        this.setAttribute('dy', spot[2] / scale)
       })
     }
     let labelFrame = 0
@@ -409,13 +453,6 @@ export default function Graph({ graph, year, hiddenTypes, hiddenSections, select
       role="img"
       aria-label="Network of people, works, organizations and events connected to José Rizal"
     >
-      <defs>
-        <filter id="paper" x="0" y="0" width="100%" height="100%">
-          <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" stitchTiles="stitch" />
-          <feColorMatrix values="0 0 0 0 0.45  0 0 0 0 0.32  0 0 0 0 0.18  0 0 0 .9 0" />
-        </filter>
-      </defs>
-      <rect className="grain" width="100%" height="100%" filter="url(#paper)" opacity=".16" />
       <g className="world" ref={worldRef} />
     </svg>
   )

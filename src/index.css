@@ -16,9 +16,13 @@ html, body { margin: 0; height: 100%; }
 body {
   font-family: var(--serif);
   color: var(--ink);
+  /* The paper grain is a small tile drawn once and repeated, not a live filter:
+     phones would otherwise redraw it on every frame of a pan or pinch. */
   background:
     radial-gradient(130% 100% at 50% 45%, transparent 55%, rgba(120,80,35,.28) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .32 0 0 0 0 .18 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.16'/%3E%3C/svg%3E") 0 0 / 256px 256px,
     linear-gradient(170deg, #EFE2C6 0%, var(--paper) 50%, #E2D0AC 100%);
+  background-blend-mode: normal, multiply, normal;
   overflow: hidden;
 }
 button, input { font: inherit; color: inherit; }
@@ -36,17 +40,16 @@ button, input { font: inherit; color: inherit; }
 .frame { position: fixed; inset: 14px; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: -6px; pointer-events: none; z-index: 2; opacity: .75; }
 
 /* ---------- Canvas ---------- */
-#graph { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; display: block; z-index: 1; }
+#graph { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; display: block; z-index: 1; will-change: transform; touch-action: none; }
 #graph:active { cursor: grabbing; }
-.grain { pointer-events: none; mix-blend-mode: multiply; }
 
 .link { stroke: var(--ink); stroke-opacity: .3; stroke-width: .9; transition: stroke-opacity .2s, stroke-width .2s; }
 .link.lit { stroke-opacity: .9; stroke-width: 1.4; }
 .link.dim { stroke-opacity: .07; }
 .link.gone { stroke-opacity: 0; }
 
-.edge-label { font-size: calc(12px * var(--ls, 1)); font-style: italic; fill: var(--faded); opacity: 0; pointer-events: none; transition: opacity .2s; paint-order: stroke; stroke: var(--paper); stroke-width: calc(5px * var(--ls, 1)); }
-.edge-label.lit { opacity: 1; }
+.edge-label { display: none; font-size: calc(12px * var(--ls, 1)); font-style: italic; fill: var(--faded); pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: calc(5px * var(--ls, 1)); }
+.edge-label.lit { display: inline; } /* out of the page until needed: hidden text still costs time to draw */
 
 .node { cursor: pointer; transition: opacity .25s; outline: none; }
 .node .shape { fill: var(--paper); stroke: var(--ink); stroke-width: 1.4; transition: fill .2s, stroke .2s; }
@@ -56,11 +59,15 @@ button, input { font: inherit; color: inherit; }
 .node.selected .shape { stroke: var(--rubric); stroke-width: 2.6; }
 .node.hub.selected .shape { fill: var(--rubric); }
 .node:focus-visible .shape { stroke: var(--rubric); stroke-width: 3; }
-.node text { fill: var(--ink); font-size: calc(14px * var(--ls, 1)); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: calc(5px * var(--ls, 1)); stroke-linejoin: round; transition: opacity .2s; }
-.node.hub text { font-family: var(--fat); font-size: calc(24px * var(--ls, 1)); letter-spacing: .02em; }
-.node.minor text { fill: var(--faded); font-size: calc(13px * var(--ls, 1)); font-style: italic; }
-/* names that would overlap a more important one wait until you zoom in */
-.node.unlabeled text { opacity: 0; }
+.node text { fill: var(--ink); font-size: 14px; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round;
+  /* Zoomed out, names are enlarged so they stay readable. Scaling them is much
+     cheaper than changing their font size, which re-lays out every name. */
+  transform: scale(var(--ls, 1)); transform-origin: 0 0; }
+.node.hub text { font-family: var(--fat); font-size: 24px; letter-spacing: .02em; }
+.node.minor text { fill: var(--faded); font-size: 13px; font-style: italic; }
+/* names that would overlap a more important one wait until you zoom in;
+   taken out of the page, since even invisible text costs time to draw */
+.node.unlabeled text { display: none; }
 .node.dim { opacity: .2; }
 .node.gone { opacity: 0; pointer-events: none; }
 .node.hidden-type, .link.hidden-type, .edge-label.hidden-type { display: none; }
